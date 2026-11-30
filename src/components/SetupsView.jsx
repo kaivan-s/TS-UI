@@ -2,8 +2,9 @@
  * Setups — Coils | Gap-Ups in Downtrends | Market Movers.
  *
  * Coils: Sector agrees (CROSSING/PULLBACK) on top, then every other coil
- * sorted by distance to breakout. Market Movers merges the movement lists
- * plus an Upper-circuit tag (Circuit Carry folded in as context).
+ * sorted by distance to breakout. Market Movers: coils that broke out,
+ * watchlist movers, and stock-specific 5%+ moves with what coincided; the
+ * other scanners (volume, 52W, streak, upper circuit) are tags on those rows.
  */
 
 import { useCallback, useEffect, useMemo, useState, Fragment } from "react";
@@ -592,7 +593,7 @@ export default function SetupsView({
       </Box>
 
       {/* Stale banner */}
-      {setupsStale && buys.length > 0 && (
+      {setupsStale && status?.dates?.setups && (
         <Box
           sx={{
             mb: 1.5,
@@ -604,11 +605,23 @@ export default function SetupsView({
           }}
         >
           <Typography sx={{ fontSize: 12, color: C.muted }}>
-            No sector agreed in the latest session — sector-agrees rows are from{" "}
-            <Box component="span" sx={{ fontFamily: MONO, color: C.text }}>
-              {status?.dates?.setups}
-            </Box>{" "}
-            (historical reference). Other coils are current.
+            {buys.length > 0 ? (
+              <>
+                No sector agreed in the latest session — sector-agrees rows are from{" "}
+                <Box component="span" sx={{ fontFamily: MONO, color: C.text }}>
+                  {status.dates.setups}
+                </Box>
+                . Other coils are current.
+              </>
+            ) : (
+              <>
+                No coil has Sector agrees support since{" "}
+                <Box component="span" sx={{ fontFamily: MONO, color: C.text }}>
+                  {new Date(`${status.dates.setups}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                </Box>
+                .
+              </>
+            )}
           </Typography>
         </Box>
       )}

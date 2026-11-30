@@ -319,6 +319,20 @@ export default function GapFadeView({ data, error, onOpenStock }) {
                           </Box>
                         </Tooltip>
                       )}
+                      {r.crash && (
+                        <Tooltip
+                          arrow
+                          title={`Fell ${Math.abs(r.crash.ret_pct).toFixed(1)}% in one session on ${fmtDate(r.crash.date)}.${
+                            bt?.recent_crash
+                              ? ` Since Dec 2023, downtrend gap-ups in stocks with a ${bt.recent_crash.threshold_pct}%+ single-day fall in the prior ${bt.recent_crash.lookback} sessions rose more than 5% against the fade ${bt.recent_crash.blowup_pct}% of the time, against ${bt.recent_crash.other_blowup_pct}% for other stocks. Heavy early volume, which usually came before a fade (median ${pct(bt.recent_crash.heavy_vol_other_median_pct)}), did not after a crash (${pct(bt.recent_crash.heavy_vol_median_pct)}).`
+                              : ""
+                          }`}
+                        >
+                          <Box component="span" sx={{ ml: 1 }} onClick={(e) => e.stopPropagation()}>
+                            <Pill tone={C.warn}>FELL {Math.abs(r.crash.ret_pct).toFixed(0)}% ON {fmtDate(r.crash.date).toUpperCase()}</Pill>
+                          </Box>
+                        </Tooltip>
+                      )}
                       {r.global_move && (
                         <Tooltip
                           arrow

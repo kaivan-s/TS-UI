@@ -26,7 +26,7 @@ import SearchIcon from "@mui/icons-material/Search";
 import { getScanners } from "../api.js";
 import { C } from "../theme.js";
 import { num } from "../format.js";
-import { BookmarkButton } from "../watchlist.jsx";
+import { BookmarkButton, useWatchlist } from "../watchlist.jsx";
 import { HeadCell, PageIntro, TabLabel, useTableSort } from "./ui.jsx";
 
 const MONO = '"IBM Plex Mono", ui-monospace, monospace';
@@ -547,7 +547,6 @@ function SectorTable({ rows, onOpenStock }) {
 }
 
 const MOVER_TAGS = {
-  up5: { label: "Up 5%+", color: C.good, help: "Up 5% or more from the previous close." },
   vol: { label: "Volume", color: C.accent, help: "Trading at 2× or more its 20-day average volume." },
   high52: { label: "52W high", color: C.warn, help: "At or within 2% of its 52-week high on above-average volume." },
   streak: { label: "Streak", color: "#b39ddb", help: "3 or more consecutive up days with at least 5% gained." },
@@ -558,33 +557,251 @@ const MOVER_TAGS = {
   },
 };
 
-/** One row per stock across Big Movers, Unusual Volume, 52W Breakouts, Streaks and Upper circuit. */
-function mergeMovers(d, circuitRows = []) {
+/** Context tags by symbol from Unusual Volume, 52W highs, Streaks and Upper circuit. */
+function tagsBySymbol(d, circuitRows = []) {
   const by = new Map();
-  const add = (r, tag, detail, extra) => {
-    const cur = by.get(r.symbol) || { symbol: r.symbol, sector: r.sector, tags: [] };
-    if (!cur.tags.some((t) => t.id === tag)) cur.tags.push({ id: tag, detail });
-    for (const [k, v] of Object.entries(extra)) if (cur[k] == null && v != null) cur[k] = v;
-    by.set(r.symbol, cur);
+  const add = (sym, id, detail) => {
+    const cur = by.get(sym) || [];
+    if (!cur.some((t) => t.id === id)) cur.push({ id, detail });
+    by.set(sym, cur);
   };
-  for (const r of d?.big_movers || [])
-    add(r, "up5", `+${r.pchange?.toFixed(1)}%`, { change: r.pchange, price: r.ltp, turnover_cr: r.turnover_cr });
-  for (const r of d?.unusual_volume || [])
-    add(r, "vol", `${r.vol_ratio?.toFixed(1)}×`, { change: r.pchange, price: r.ltp, turnover_cr: r.turnover_cr, vol_ratio: r.vol_ratio });
-  for (const r of d?.breakouts_52w || [])
-    add(r, "high52", `${r.from_high?.toFixed(1)}% from high`, { change: r.change, price: r.close, turnover_cr: r.turnover_cr, vol_ratio: r.vol_ratio });
-  for (const r of d?.momentum_streaks || [])
-    add(r, "streak", `${r.streak}d, +${r.cum_return?.toFixed(1)}%`, { price: r.close, turnover_cr: r.turnover_cr });
+  for (const r of d?.unusual_volume || []) add(r.symbol, "vol", `${r.vol_ratio?.toFixed(1)}×`);
+  for (const r of d?.breakouts_52w || []) add(r.symbol, "high52", `${r.from_high?.toFixed(1)}% from high`);
+  for (const r of d?.momentum_streaks || []) add(r.symbol, "streak", `${r.streak}d, +${r.cum_return?.toFixed(1)}%`);
   for (const r of circuitRows || []) {
     const status = r.at_circuit ? "at band" : r.status || "near band";
     const fill = r.fillable === false ? " · no sellers" : r.fillable ? " · sellers present" : "";
-    add(r, "circuit", `${status}${fill}`, {
-      change: r.pchange,
-      price: r.ltp,
-      turnover_cr: r.turnover_cr ?? (r.med_turn20 != null ? +(r.med_turn20 / 100).toFixed(1) : null),
-    });
+    add(r.symbol, "circuit", `${status}${fill}`);
   }
-  return Array.from(by.values()).map((r) => ({ ...r, n_tags: r.tags.length }));
+  return by;
+}
+
+function TagChips({ tags }) {
+  if (!tags?.length) return null;
+  return (
+    <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
+      {tags.map((t) => {
+        const m = MOVER_TAGS[t.id];
+        return (
+          <Box
+            key={t.id}
+            component="span"
+            title={m.help}
+            sx={{
+              px: 0.7,
+              py: 0.1,
+              borderRadius: 0.85,
+              bgcolor: `${m.color}16`,
+              border: `1px solid ${m.color}38`,
+              color: m.color,
+              fontFamily: MONO,
+              fontSize: 10,
+              fontWeight: 600,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {m.label} <Box component="span" sx={{ color: C.muted, fontWeight: 500 }}>{t.detail}</Box>
+          </Box>
+        );
+      })}
+    </Box>
+  );
+}
+
+const SECTION_LABEL = { fontFamily: MONO, fontSize: 10.5, letterSpacing: "0.14em", color: C.accent, mb: 0.5 };
+
+function SymbolCell({ symbol, onOpenStock }) {
+  return (
+    <TableCell
+      onClick={() => onOpenStock?.(symbol)}
+      sx={{
+        fontFamily: MONO,
+        fontSize: 13,
+        fontWeight: 600,
+        color: C.text,
+        cursor: onOpenStock ? "pointer" : "default",
+        "&:hover": onOpenStock ? { color: C.accent } : {},
+        whiteSpace: "nowrap",
+      }}
+    >
+      {symbol}
+    </TableCell>
+  );
+}
+
+const fmtPct = (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(1)}%`);
+const fmtDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+
+function moveReason(r, checked) {
+  if (r.filing) return { text: `${r.filing.category}: ${r.filing.title}`, tone: C.text };
+  if (r.deal) {
+    const side = r.deal.side === "BUY" ? "bought" : "sold";
+    const value = r.deal.value_cr != null ? ` (₹${r.deal.value_cr.toFixed(1)} cr)` : "";
+    return { text: `${r.deal.kind} deal: ${r.deal.client} ${side}${value}`, tone: C.text };
+  }
+  if (!checked.filings) return { text: "Filings couldn't be checked", tone: C.muted };
+  return { text: checked.deals ? "No filing or deal on record" : "No filing on record", tone: C.muted };
+}
+
+/** Coils that closed above their base on heavy volume in the last 10 sessions. */
+function BrokeOutSection({ rows, tags, onOpenStock }) {
+  if (!rows?.length) return null;
+  return (
+    <Box sx={{ mb: 3 }}>
+      <Typography sx={SECTION_LABEL}>COILS THAT BROKE OUT · LAST 10 SESSIONS</Typography>
+      <Typography sx={{ fontSize: 12.5, color: C.muted, lineHeight: 1.6, mb: 1.25 }}>{rows[0].note}</Typography>
+      <Box sx={{ bgcolor: "#15161b", border: `1px solid ${C.line}`, borderRadius: 2.5, overflow: "hidden" }}>
+        <TableContainer sx={{ overflowX: "auto" }}>
+          <Table size="small" sx={{ minWidth: 620, ...TABLE_SX }}>
+            <TableHead>
+              <TableRow>
+                <HeadCell label="" sx={{ width: 36, p: 0 }} />
+                <HeadCell label="Symbol" />
+                <HeadCell label="Broke out" help="Session it closed above its base." />
+                <HeadCell label="Volume" align="right" help="Breakout-day volume vs its 20-day average." />
+                <HeadCell label="Today" align="right" />
+                <HeadCell label="Also" />
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {rows.map((r) => (
+                <TableRow key={r.symbol} hover sx={{ "&:hover": { bgcolor: "rgba(255,255,255,0.025) !important" } }}>
+                  <TableCell sx={{ py: 0, px: 0.75, width: 36 }}>
+                    <BookmarkButton symbol={r.symbol} />
+                  </TableCell>
+                  <SymbolCell symbol={r.symbol} onOpenStock={onOpenStock} />
+                  <TableCell sx={{ fontFamily: MONO, fontSize: 12.5, color: C.muted }}>{fmtDay(r.since)}</TableCell>
+                  <TableCell align="right" className="num" sx={{ fontFamily: MONO, fontSize: 12.5 }}>{r.vol_x}×</TableCell>
+                  <TableCell align="right" className="num" sx={{ fontFamily: MONO, fontSize: 12.5, color: color(r.pchange) }}>
+                    {fmtPct(r.pchange)}
+                  </TableCell>
+                  <TableCell><TagChips tags={tags.get(r.symbol)} /></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      </Box>
+    </Box>
+  );
+}
+
+/** Watchlist names moving 3%+ either way today. */
+function WatchlistMoves({ changes, onOpenStock }) {
+  const { symbols } = useWatchlist();
+  const rows = useMemo(
+    () =>
+      Object.entries(changes || {})
+        .filter(([s]) => symbols?.has(s))
+        .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])),
+    [changes, symbols],
+  );
+  if (!rows.length) return null;
+  return (
+    <Box sx={{ mb: 3 }}>
+      <Typography sx={SECTION_LABEL}>YOUR WATCHLIST · MOVING 3%+ TODAY</Typography>
+      <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mt: 1 }}>
+        {rows.map(([s, v]) => (
+          <Box
+            key={s}
+            role="button"
+            tabIndex={0}
+            onClick={() => onOpenStock?.(s)}
+            onKeyDown={(e) => e.key === "Enter" && onOpenStock?.(s)}
+            sx={{
+              px: 1.25,
+              py: 0.6,
+              borderRadius: 1.5,
+              bgcolor: "#15161b",
+              border: `1px solid ${C.line}`,
+              cursor: onOpenStock ? "pointer" : "default",
+              fontFamily: MONO,
+              fontSize: 12,
+            }}
+          >
+            <Box component="span" sx={{ color: C.text, fontWeight: 600 }}>{s}</Box>{" "}
+            <Box component="span" sx={{ color: color(v) }}>{fmtPct(v)}</Box>
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
+/** 5%+ gainers whose own move beat their sector's median by 5%+, with what coincided. */
+function StockMovesTable({ rows, tags, checked, onOpenStock }) {
+  const sort = useTableSort({
+    key: "own_pct",
+    dir: "desc",
+    dirFor: (k) => (k === "symbol" || k === "sector" ? "asc" : "desc"),
+  });
+  const shown = useMemo(() => sort.apply(rows), [rows, sort.key, sort.dir]);
+  return (
+    <Box sx={{ mb: 3 }}>
+      <Typography sx={SECTION_LABEL}>MOVED ON ITS OWN · {rows.length} {rows.length === 1 ? "STOCK" : "STOCKS"}</Typography>
+      <Typography sx={{ fontSize: 12.5, color: C.muted, lineHeight: 1.6, mb: 1.25 }}>
+        Up 5% or more, and at least 5% more than the median of its sector, with a 20-day median turnover of ₹10 cr or
+        more. Moves carried by the whole market or sector are left out.
+      </Typography>
+      {!shown.length ? (
+        <EmptyScannerState text="No stock has moved this far on its own so far today." />
+      ) : (
+        <Box sx={{ bgcolor: "#15161b", border: `1px solid ${C.line}`, borderRadius: 2.5, overflow: "hidden" }}>
+          <TableContainer sx={{ overflowX: "auto" }}>
+            <Table size="small" sx={{ minWidth: 820, ...TABLE_SX }}>
+              <TableHead>
+                <TableRow>
+                  <HeadCell label="" sx={{ width: 36, p: 0 }} />
+                  <HeadCell label="Symbol" sort={sort} sortKey="symbol" />
+                  <HeadCell label="Change" align="right" sort={sort} sortKey="pchange" />
+                  <HeadCell label="Own move" align="right" sort={sort} sortKey="own_pct"
+                    help="Change minus the median change of its sector peers (the market median when it has fewer than 3 peers)." />
+                  <HeadCell label="What coincided" help="Exchange filing since the previous close, or a bulk/block deal today. Coincided with, not necessarily caused." />
+                  <HeadCell label="Turnover" align="right" sort={sort} sortKey="turnover_cr" />
+                  <HeadCell label="Sector" sort={sort} sortKey="sector" />
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {shown.map((r) => {
+                  const why = moveReason(r, checked);
+                  return (
+                    <TableRow key={r.symbol} hover sx={{ "&:hover": { bgcolor: "rgba(255,255,255,0.025) !important" } }}>
+                      <TableCell sx={{ py: 0, px: 0.75, width: 36 }}>
+                        <BookmarkButton symbol={r.symbol} />
+                      </TableCell>
+                      <SymbolCell symbol={r.symbol} onOpenStock={onOpenStock} />
+                      <TableCell align="right" className="num" sx={{ fontFamily: MONO, fontSize: 12.5, color: color(r.pchange) }}>
+                        {fmtPct(r.pchange)}
+                      </TableCell>
+                      <TableCell align="right" className="num" sx={{ fontFamily: MONO, fontSize: 12.5, fontWeight: 600 }}>
+                        {fmtPct(r.own_pct)}
+                      </TableCell>
+                      <TableCell sx={{ fontSize: 12, color: why.tone, maxWidth: 340 }}>
+                        <Box sx={{ mb: tags.get(r.symbol) ? 0.5 : 0 }}>
+                          {r.filing?.url ? (
+                            <Box component="a" href={r.filing.url} target="_blank" rel="noreferrer" sx={{ color: "inherit" }}>
+                              {why.text}
+                            </Box>
+                          ) : (
+                            why.text
+                          )}
+                        </Box>
+                        <TagChips tags={tags.get(r.symbol)} />
+                      </TableCell>
+                      <TableCell align="right" className="num" sx={{ fontFamily: MONO, fontSize: 12.5 }}>
+                        ₹{r.turnover_cr} cr
+                      </TableCell>
+                      <TableCell sx={{ fontSize: 12, color: C.muted }}>{r.sector || "—"}</TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </Box>
+      )}
+    </Box>
+  );
 }
 
 function SectorStrip({ rows }) {
@@ -625,154 +842,18 @@ function SectorStrip({ rows }) {
   );
 }
 
-function MoversMergedTable({ rows, onOpenStock }) {
-  const [tagPick, setTagPick] = useState("all");
-  const sort = useTableSort({
-    key: "n_tags",
-    dir: "desc",
-    dirFor: (k) => (k === "symbol" || k === "sector" ? "asc" : "desc"),
-  });
-  const counts = useMemo(() => {
-    const c = {};
-    for (const r of rows) for (const t of r.tags) c[t.id] = (c[t.id] || 0) + 1;
-    return c;
-  }, [rows]);
-  const shown = useMemo(() => {
-    const f = tagPick === "all" ? rows : rows.filter((r) => r.tags.some((t) => t.id === tagPick));
-    return sort.key === "n_tags"
-      ? [...f].sort((a, b) => (b.n_tags - a.n_tags) * (sort.dir === "desc" ? 1 : -1) || (b.change ?? 0) - (a.change ?? 0))
-      : sort.apply(f);
-  }, [rows, tagPick, sort.key, sort.dir]);
-
-  return (
-    <>
-      <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap", mb: 1.5 }}>
-        {[["all", { label: "All", color: C.text }], ...Object.entries(MOVER_TAGS)].map(([id, t]) => {
-          const active = tagPick === id;
-          return (
-            <Box
-              key={id}
-              role="button"
-              tabIndex={0}
-              onClick={() => setTagPick(id)}
-              onKeyDown={(e) => e.key === "Enter" && setTagPick(id)}
-              title={t.help}
-              sx={{
-                px: 1.1,
-                py: 0.4,
-                borderRadius: 1.25,
-                cursor: "pointer",
-                fontFamily: MONO,
-                fontSize: 11,
-                fontWeight: active ? 600 : 500,
-                bgcolor: active ? "rgba(238,234,227,0.1)" : "rgba(255,255,255,0.02)",
-                border: `1px solid ${active ? "rgba(238,234,227,0.22)" : C.line}`,
-                color: active ? t.color : C.muted,
-              }}
-            >
-              {t.label} {id === "all" ? rows.length : counts[id] || 0}
-            </Box>
-          );
-        })}
-      </Box>
-      {!shown.length ? (
-        <EmptyScannerState text="No stocks on these lists right now." />
-      ) : (
-        <Box sx={{ bgcolor: "#15161b", border: `1px solid ${C.line}`, borderRadius: 2.5, overflow: "hidden", mb: 3 }}>
-          <TableContainer sx={{ overflowX: "auto" }}>
-            <Table size="small" sx={{ minWidth: 720, ...TABLE_SX }}>
-              <TableHead>
-                <TableRow>
-                  <HeadCell label="" sx={{ width: 36, p: 0 }} />
-                  <HeadCell label="Symbol" sort={sort} sortKey="symbol" />
-                  <HeadCell label="Tags" help="Which lists the stock is on. Stocks on more lists sort first." sort={sort} sortKey="n_tags" />
-                  <HeadCell label="Change" align="right" sort={sort} sortKey="change" />
-                  <HeadCell label="Price" align="right" sort={sort} sortKey="price" />
-                  <HeadCell label="Turnover" align="right" sort={sort} sortKey="turnover_cr" />
-                  <HeadCell label="Sector" sort={sort} sortKey="sector" />
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {shown.map((r) => (
-                  <TableRow key={r.symbol} hover sx={{ "&:hover": { bgcolor: "rgba(255,255,255,0.025) !important" } }}>
-                    <TableCell sx={{ py: 0, px: 0.75, width: 36 }}>
-                      <BookmarkButton symbol={r.symbol} />
-                    </TableCell>
-                    <TableCell
-                      onClick={() => onOpenStock?.(r.symbol)}
-                      sx={{
-                        fontFamily: MONO,
-                        fontSize: 13,
-                        fontWeight: 600,
-                        color: C.text,
-                        cursor: onOpenStock ? "pointer" : "default",
-                        "&:hover": onOpenStock ? { color: C.accent } : {},
-                      }}
-                    >
-                      {r.symbol}
-                    </TableCell>
-                    <TableCell>
-                      <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
-                        {r.tags.map((t) => {
-                          const m = MOVER_TAGS[t.id];
-                          return (
-                            <Box
-                              key={t.id}
-                              component="span"
-                              title={m.help}
-                              sx={{
-                                px: 0.7,
-                                py: 0.1,
-                                borderRadius: 0.85,
-                                bgcolor: `${m.color}16`,
-                                border: `1px solid ${m.color}38`,
-                                color: m.color,
-                                fontFamily: MONO,
-                                fontSize: 10,
-                                fontWeight: 600,
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              {m.label} <Box component="span" sx={{ color: C.muted, fontWeight: 500 }}>{t.detail}</Box>
-                            </Box>
-                          );
-                        })}
-                      </Box>
-                    </TableCell>
-                    <TableCell align="right" className="num" sx={{ fontFamily: MONO, fontSize: 12.5, fontWeight: 500, color: color(r.change) }}>
-                      {r.change == null ? "—" : `${r.change > 0 ? "+" : ""}${r.change.toFixed(1)}%`}
-                    </TableCell>
-                    <TableCell align="right" className="num" sx={{ fontFamily: MONO, fontSize: 12.5 }}>
-                      {num(r.price)}
-                    </TableCell>
-                    <TableCell align="right" className="num" sx={{ fontFamily: MONO, fontSize: 12.5 }}>
-                      {r.turnover_cr != null ? `₹${r.turnover_cr} cr` : "—"}
-                    </TableCell>
-                    <TableCell sx={{ fontSize: 12, color: C.muted }}>{r.sector || "—"}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
-        </Box>
-      )}
-    </>
-  );
-}
-
-/** Setups → Market Movers: the movement lists merged, with the sector strip on top. */
+/** Setups → Market Movers: coil breakouts, watchlist movers and stock-specific moves, with the sector strip on top. */
 export function MarketMovers({ data, circuitRows = [], onOpenStock }) {
   const [q, setQ] = useState("");
   const query = q.trim().toLowerCase();
-  const rows = useMemo(() => {
-    const all = mergeMovers(data, circuitRows);
-    if (!query) return all;
-    return all.filter(
-      (r) => (r.symbol || "").toLowerCase().includes(query) || (r.sector || "").toLowerCase().includes(query),
-    );
-  }, [data, circuitRows, query]);
+  const tags = useMemo(() => tagsBySymbol(data, circuitRows), [data, circuitRows]);
+  const match = (r) =>
+    !query || (r.symbol || "").toLowerCase().includes(query) || (r.sector || "").toLowerCase().includes(query);
+  const moves = useMemo(() => (data?.stock_moves || []).filter(match), [data, query]);
+  const broke = useMemo(() => (data?.broke_out || []).filter(match), [data, query]);
+  const checked = { filings: data?.filings_checked !== false, deals: !!data?.deals_checked };
   const isLive = marketOpenNow();
-  const nCircuit = rows.filter((r) => r.tags.some((t) => t.id === "circuit")).length;
+  const nCircuit = moves.filter((r) => tags.get(r.symbol)?.some((t) => t.id === "circuit")).length;
 
   return (
     <>
@@ -800,7 +881,7 @@ export function MarketMovers({ data, circuitRows = [], onOpenStock }) {
             </Box>
           </Typography>
           <Typography sx={{ fontSize: 13.25, color: C.muted }}>
-            What moved today: big gainers, unusual volume, 52-week highs, up-streaks and stocks near their upper circuit. Useful as background, not as signals.
+            What moved today for a reason of its own, coils that broke out, and your watchlist. Moves carried by the market or a sector are left out.
           </Typography>
         </Box>
         <TextField
@@ -820,11 +901,14 @@ export function MarketMovers({ data, circuitRows = [], onOpenStock }) {
       </Box>
 
       <SectorStrip rows={data?.sector_pulse || []} />
-      <MoversMergedTable rows={rows} onOpenStock={onOpenStock} />
+      <BrokeOutSection rows={broke} tags={tags} onOpenStock={onOpenStock} />
+      <WatchlistMoves changes={data?.notable_changes} onOpenStock={onOpenStock} />
+      <StockMovesTable rows={moves} tags={tags} checked={checked} onOpenStock={onOpenStock} />
 
       <Box sx={{ p: 2.5, borderRadius: 2.5, bgcolor: "#15161b", border: `1px solid ${C.line}` }}>
         <Typography sx={{ fontSize: 12.5, color: C.muted, lineHeight: 1.6 }}>
-          Informational lists, not recommendations. A stock appearing here had notable price or volume action; it says nothing about what it will do next.
+          Informational lists, not recommendations. A filing or deal shown alongside a move coincided with it; it does
+          not establish the cause, and a move says nothing about what the stock will do next.
           {nCircuit > 0 && (
             <>
               {" "}Upper-circuit names: over 34 live sessions, when sellers were present at 15:20 so an order could fill, the next day averaged −0.15% before cost.
