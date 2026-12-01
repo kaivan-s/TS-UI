@@ -75,11 +75,24 @@ const TAG = {
     color: C.accent,
     tip: "Three or more other coils in the same industry today. Aug 2024 – Nov 2026: +2.5% vs the market at 40 sessions (56% beat it); with strong momentum too, +4.0% (61%). Both halves agree.",
   },
+  tight: {
+    label: "Tight range",
+    color: C.accent,
+    tip: "20-day high-to-low range of 10% or less. Among strong-momentum coils, Aug 2024 – Nov 2026: +2.5% vs the market at 40 sessions (55% beat it), against +1.5% for the widest third. With 92%+ of the 52-week high and RSI 52+ as well: +3.5% (62%).",
+  },
+  nearHigh: {
+    label: "Near 52w high",
+    color: C.accent,
+    tip: "At 92% or more of the 52-week high. Among strong-momentum coils, Aug 2024 – Nov 2026: +2.7% vs the market at 40 sessions (56% beat it), against +1.9% for those at 85–92%.",
+  },
 };
 
 // attic/coil_traits.py: top third of 12-1 momentum across coil days; 3+ other coils in the industry.
 const MOMENTUM_MIN = 0.26;
 const CLUSTER_MIN = 3;
+// attic/coil_momentum.py: splits that held in both halves within strong-momentum coils.
+const TIGHT_MAX = 0.10;
+const NEAR_HIGH_MIN = 0.92;
 
 function SourceTag({ type }) {
   const t = TAG[type];
@@ -313,6 +326,8 @@ export default function SetupsView({
     for (const r of all) {
       r._momentum = r.mom12_1 != null && r.mom12_1 >= MOMENTUM_MIN;
       r._cluster = today.includes(r) && (perSector.get(r.sector) || 0) - 1 >= CLUSTER_MIN;
+      r._tight = r.range20 != null && r.range20 <= TIGHT_MAX;
+      r._nearHigh = r.pos_hi != null && r.pos_hi >= NEAR_HIGH_MIN;
     }
     return {
       merged: all,
@@ -889,6 +904,8 @@ function StockRow({ r, onOpenSector, onOpenStock }) {
             {r._agree && <SourceTag type="agree" />}
             {r._momentum && <SourceTag type="momentum" />}
             {r._cluster && <SourceTag type="cluster" />}
+            {r._tight && <SourceTag type="tight" />}
+            {r._nearHigh && <SourceTag type="nearHigh" />}
             {r.shape_confirmed && (
               <Tooltip
                 title="Every shape check passed on this sector: the crossing came from quiet and the red days traded lighter."
