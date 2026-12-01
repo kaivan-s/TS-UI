@@ -85,6 +85,11 @@ const TAG = {
     color: C.accent,
     tip: "At 92% or more of the 52-week high. Among strong-momentum coils, Aug 2024 – Nov 2026: +2.7% vs the market at 40 sessions (56% beat it), against +1.9% for those at 85–92%.",
   },
+  results: {
+    label: "Results due",
+    color: C.warn,
+    tip: "Board meeting for results within 10 sessions (NSE calendar). Coils this close to results moved more both ways: Aug 2024 – Sep 2026, 16% ended 10%+ ahead of the market at 20 sessions and 11% ended 10%+ behind, against 10% and 7% with no results near. Not a recommendation.",
+  },
 };
 
 // attic/coil_traits.py: top third of 12-1 momentum across coil days; 3+ other coils in the industry.
@@ -93,8 +98,10 @@ const CLUSTER_MIN = 3;
 // attic/coil_momentum.py: splits that held in both halves within strong-momentum coils.
 const TIGHT_MAX = 0.10;
 const NEAR_HIGH_MIN = 0.92;
+// attic/coil_results.py: wider moves both ways within 10 sessions of results.
+const RESULTS_WITHIN = 10;
 
-function SourceTag({ type }) {
+function SourceTag({ type, label }) {
   const t = TAG[type];
   if (!t) return null;
   return (
@@ -115,7 +122,7 @@ function SourceTag({ type }) {
           whiteSpace: "nowrap",
         }}
       >
-        {t.label}
+        {label || t.label}
       </Box>
     </Tooltip>
   );
@@ -906,6 +913,12 @@ function StockRow({ r, onOpenSector, onOpenStock }) {
             {r._cluster && <SourceTag type="cluster" />}
             {r._tight && <SourceTag type="tight" />}
             {r._nearHigh && <SourceTag type="nearHigh" />}
+            {r.results_in != null && r.results_in <= RESULTS_WITHIN && (
+              <SourceTag
+                type="results"
+                label={r.results_in === 0 ? "Results today" : `Results in ${r.results_in}d`}
+              />
+            )}
             {r.shape_confirmed && (
               <Tooltip
                 title="Every shape check passed on this sector: the crossing came from quiet and the red days traded lighter."
