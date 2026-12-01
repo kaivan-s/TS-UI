@@ -2,7 +2,7 @@
  * Setups — Coils | Gap-Ups in Downtrends | Market Movers.
  *
  * Coils: Sector agrees (CROSSING/PULLBACK) on top, then every other coil
- * sorted by distance to breakout. Market Movers: coils that broke out,
+ * sorted by 12-1 momentum. Market Movers: coils that broke out,
  * watchlist movers, and stock-specific 5%+ moves with what coincided; the
  * other scanners (volume, 52W, streak, upper circuit) are tags on those rows.
  */
@@ -65,7 +65,21 @@ const TAG = {
     color: C.good,
     tip: "This stock's sector is waking up or resting after a verified volume surge — the strongest coil group in the 3-year test.",
   },
+  momentum: {
+    label: "Strong momentum",
+    color: C.good,
+    tip: "Up 26%+ over the past year, skipping the last month (top third of coils). Aug 2024 – Nov 2026: +2.0% vs the market at 40 sessions, against +0.8% for the bottom third; both halves agree. Names trading ₹113 cr+ a day did not show it (+0.6%).",
+  },
+  cluster: {
+    label: "Sector cluster",
+    color: C.accent,
+    tip: "Three or more other coils in the same industry today. Aug 2024 – Nov 2026: +2.5% vs the market at 40 sessions (56% beat it); with strong momentum too, +4.0% (61%). Both halves agree.",
+  },
 };
+
+// attic/coil_traits.py: top third of 12-1 momentum across coil days; 3+ other coils in the industry.
+const MOMENTUM_MIN = 0.26;
+const CLUSTER_MIN = 3;
 
 function SourceTag({ type }) {
   const t = TAG[type];
@@ -291,12 +305,21 @@ export default function SetupsView({
       }
     }
     const all = Array.from(bySymbol.values());
+    // Cluster counts use today's coils only; Sector-agrees rows can be from an earlier session.
+    const setupsCurrent = !(status?.stale || []).includes("setups");
+    const today = all.filter((r) => r._section === "other" || setupsCurrent);
+    const perSector = new Map();
+    for (const r of today) perSector.set(r.sector, (perSector.get(r.sector) || 0) + 1);
+    for (const r of all) {
+      r._momentum = r.mom12_1 != null && r.mom12_1 >= MOMENTUM_MIN;
+      r._cluster = today.includes(r) && (perSector.get(r.sector) || 0) - 1 >= CLUSTER_MIN;
+    }
     return {
       merged: all,
       nAgree: all.filter((r) => r._agree).length,
       nOther: all.filter((r) => !r._agree).length,
     };
-  }, [buys, rest]);
+  }, [buys, rest, status]);
 
   // Filter
   const shown = useMemo(() => {
@@ -313,12 +336,12 @@ export default function SetupsView({
     // When sorting is active, sort flat; otherwise keep section grouping
     if (sort.key) return sort.apply(filtered);
 
-    // Default: Sector agrees first, then other coils by distance to breakout.
+    // Default: Sector agrees first, then 12-1 momentum, strongest first.
     const order = { agree: 0, other: 1 };
     return filtered.sort(
       (a, b) =>
         (order[a._section] ?? 9) - (order[b._section] ?? 9) ||
-        (a.to_trigger ?? 99) - (b.to_trigger ?? 99),
+        (b.mom12_1 ?? -99) - (a.mom12_1 ?? -99),
     );
   }, [merged, q, sectorPick, sort.key, sort.dir]);
 
@@ -864,6 +887,8 @@ function StockRow({ r, onOpenSector, onOpenStock }) {
         <TableCell sx={{ py: 0.75 }}>
           <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
             {r._agree && <SourceTag type="agree" />}
+            {r._momentum && <SourceTag type="momentum" />}
+            {r._cluster && <SourceTag type="cluster" />}
             {r.shape_confirmed && (
               <Tooltip
                 title="Every shape check passed on this sector: the crossing came from quiet and the red days traded lighter."
