@@ -73,7 +73,7 @@ const COIL_FIELDS = [
   {
     field: "Pos high",
     tag: "92–98%",
-    what: "Close vs the 85-day high.",
+    what: "Close vs the 52-week high.",
     read: "92–98% is coiled under the high. 85% is still far. Sitting at 99% can be a flat base — that is allowed.",
   },
   {

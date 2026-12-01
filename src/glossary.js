@@ -65,7 +65,7 @@ export const M = {
   },
   pos_hi: {
     label: "Near high",
-    help: "Where the price sits against its 85-day high. Higher is better — 95%+ means it's coiled right at the highs, not recovering from a fall.",
+    help: "Where the price sits against its 52-week high. 95%+ means it's coiled right at the highs, not recovering from a fall.",
   },
   to_trigger: {
     label: "To breakout",
