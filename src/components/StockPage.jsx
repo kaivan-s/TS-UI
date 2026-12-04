@@ -1079,31 +1079,31 @@ function NewsCard({ news, loading }) {
                 <Typography sx={{ fontFamily: MONO, fontSize: 11.5, color: C.muted }}>
                   {fmtDate(f.date)}
                 </Typography>
-                <Box sx={{ minWidth: 0 }}>
-                  <Tooltip title={f.category} placement="top" arrow>
-                    <Box
-                      component="span"
-                      sx={{
-                        display: "inline-block",
-                        maxWidth: "100%",
-                        verticalAlign: "bottom",
-                        px: 0.9,
-                        py: 0.2,
-                        borderRadius: 1,
-                        bgcolor: tone.bg,
-                        border: `1px solid ${tone.border}`,
-                        color: tone.fg,
-                        fontFamily: MONO,
-                        fontSize: 10.5,
-                        fontWeight: 600,
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {f.category}
-                    </Box>
-                  </Tooltip>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Tooltip title={f.category} placement="top" arrow>
+                      <Box
+                        component="span"
+                        sx={{
+                          display: "inline-block",
+                          maxWidth: "100%",
+                          verticalAlign: "bottom",
+                          px: 0.9,
+                          py: 0.2,
+                          borderRadius: 1,
+                          bgcolor: tone.bg,
+                          border: `1px solid ${tone.border}`,
+                          color: tone.fg,
+                          fontFamily: MONO,
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {f.category}
+                      </Box>
+                    </Tooltip>
                 </Box>
                 <Typography sx={{ fontSize: 13, color: f.importance === "low" ? C.muted : C.text, lineHeight: 1.55 }}>
                   {f.text || f.title}
